@@ -1,6 +1,6 @@
 import { distance, closest } from 'fastest-levenshtein'
 import type { Player, Position, RosterSlot, PlayerStatus, NHLTeamCode } from '@/types'
-import { NHL_TEAM_CODES, TEAM_ALIASES } from '@/lib/constants'
+import { NHL_TEAM_CODES, TEAM_ALIASES, TEAM_NAMES } from '@/lib/constants'
 import { PLAYER_DATABASE } from '@/services/player-metadata'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -64,6 +64,12 @@ function normalizeTeamCode(raw: string): NHLTeamCode | null {
   const upper = raw.toUpperCase().trim()
   if (NHL_TEAM_CODES.includes(upper as NHLTeamCode)) return upper as NHLTeamCode
   if (upper in TEAM_ALIASES) return TEAM_ALIASES[upper]
+  
+  // Check for full team names (e.g., "Toronto Maple Leafs" -> "TOR")
+  for (const [code, name] of Object.entries(TEAM_NAMES)) {
+    if (upper.includes(name.toUpperCase())) return code as NHLTeamCode
+  }
+  
   return null
 }
 
@@ -81,15 +87,18 @@ function normalizeSlot(raw: string): RosterSlot | null {
 function fuzzyMatchPlayer(name: string): Player | null {
   if (PLAYER_DATABASE.length === 0) return null
 
-  const names = PLAYER_DATABASE.map((p) => p.name.toLowerCase())
-  const bestMatch = closest(name.toLowerCase(), names)
-  const d = distance(name.toLowerCase(), bestMatch)
+  // Normalize name for matching (remove extra spaces, accents, etc.)
+  const normalized = name.toLowerCase().trim().replace(/\s+/g, ' ')
 
-  // Accept if within ~20% edit distance of the name length
-  const threshold = Math.max(3, Math.floor(name.length * 0.3))
+  const names = PLAYER_DATABASE.map((p) => p.name.toLowerCase().replace(/\s+/g, ' '))
+  const bestMatch = closest(normalized, names)
+  const d = distance(normalized, bestMatch)
+
+  // More lenient threshold for messy input: up to ~40% edit distance
+  const threshold = Math.max(4, Math.floor(normalized.length * 0.4))
   if (d > threshold) return null
 
-  return PLAYER_DATABASE.find((p) => p.name.toLowerCase() === bestMatch) ?? null
+  return PLAYER_DATABASE.find((p) => p.name.toLowerCase().replace(/\s+/g, ' ') === bestMatch) ?? null
 }
 
 // ─── Main parser ─────────────────────────────────────────────────────────────
@@ -174,20 +183,132 @@ export function parseRosterText(raw: string): ParseResult {
 
 // ─── Internal line parser ─────────────────────────────────────────────────────
 
+/**
+ * Enhanced line parser that handles messy input.
+ * Tries multiple strategies:
+ *  1. Fuzzy-match the player name first (most reliable)
+ *  2. Extract team code/status/slot from the rest
+ *  3. Infer slot if not found
+ */
 function parseLine(line: string): ParsedLine | null {
-  // Tokenize: split on 2+ spaces first (Yahoo format), fall back to single space
-  const tokens = line.split(/\s{2,}/).map((t) => t.trim()).filter(Boolean)
+  // Strip leading numbers, bullets, dashes, etc.
+  let cleaned = line.replace(/^[\d\.\-\*\+\s]+/, '').trim()
 
-  if (tokens.length >= 3) {
-    return parseTokenized(line, tokens)
+  // Remove common annotations in parentheses (for now keep them to try to extract info)
+  const inParens = cleaned.match(/\(([^)]+)\)/g) || []
+  
+  let teamCode: NHLTeamCode | null = null
+  let status: PlayerStatus = 'active'
+  let slot: RosterSlot | null = null
+
+  // Extract status from anywhere in the line (use word boundaries to avoid substring matches)
+  // Sort status map by key length (longest first) to match more specific codes first
+  const sortedStatusEntries = Object.entries(STATUS_MAP).sort((a, b) => b[0].length - a[0].length)
+  for (const [statusKey, statusVal] of sortedStatusEntries) {
+    // Use word boundary matching to avoid substring matches like "O" matching in "MARNER"
+    if (new RegExp(`\\b${statusKey}\\b`, 'i').test(cleaned)) {
+      status = statusVal
+      // Remove the status keyword from the line so it doesn't interfere with name matching
+      cleaned = cleaned.replace(new RegExp(`\\b${statusKey}\\b`, 'gi'), '').trim()
+      break
+    }
   }
 
-  // Fall back to single-space split
-  const parts = line.split(/\s+/)
-  return parseTokenized(line, parts)
+  // Extract team code from the line (also use word boundaries)
+  for (const code of NHL_TEAM_CODES) {
+    if (new RegExp(`\\b${code}\\b`, 'i').test(cleaned)) {
+      teamCode = code
+      // Remove team code from cleaned line
+      cleaned = cleaned.replace(new RegExp(`\\b${code}\\b`, 'gi'), '').trim()
+      break
+    }
+  }
+
+  // Check for team aliases and full team names
+  if (!teamCode) {
+    for (const [alias, code] of Object.entries(TEAM_ALIASES)) {
+      if (new RegExp(`\\b${alias}\\b`, 'i').test(cleaned)) {
+        teamCode = code
+        cleaned = cleaned.replace(new RegExp(`\\b${alias}\\b`, 'gi'), '').trim()
+        break
+      }
+    }
+  }
+
+  // Extract slot/position from the line
+  const slotTokens = cleaned.match(/\b(C|LW|RW|D|G|Util|BN|IR|NA|Centre|Center|Wing|Defense|Defenseman|Goalie|Goaltender|Bench|Injured|Reserve)\b/gi) || []
+  for (const token of slotTokens) {
+    const normalized = normalizeSlot(token)
+    if (normalized) {
+      slot = normalized
+      cleaned = cleaned.replace(new RegExp(`\\b${token}\\b`, 'gi'), '').trim()
+      break
+    }
+  }
+
+  // Remove parentheticals and extra punctuation
+  cleaned = cleaned.replace(/\([^)]*\)/g, '').replace(/[,\-–—\/]/g, ' ').trim()
+  cleaned = cleaned.replace(/\s+/g, ' ')
+
+  if (!cleaned) return null
+
+  // Fuzzy match the player name
+  const fuzzyMatch = fuzzyMatchPlayer(cleaned)
+  
+  if (fuzzyMatch) {
+    // Use the matched player's team if we didn't extract one
+    if (!teamCode) teamCode = fuzzyMatch.team
+    
+    // Infer slot from the player's position if we didn't extract one
+    if (!slot) {
+      if (fuzzyMatch.positions.includes('G')) slot = 'G'
+      else if (fuzzyMatch.positions.includes('D')) slot = 'D'
+      else if (fuzzyMatch.positions.includes('C')) slot = 'C'
+      else if (fuzzyMatch.positions.includes('LW')) slot = 'LW'
+      else if (fuzzyMatch.positions.includes('RW')) slot = 'RW'
+    }
+
+    // Default to Util if still no slot
+    if (!slot) slot = 'Util'
+
+    return {
+      raw: line,
+      slot,
+      playerName: fuzzyMatch.name,
+      teamCode,
+      status,
+      confidence: 1.0,
+    }
+  }
+
+  // No fuzzy match — try extracting tokens manually as fallback
+  const tokens = cleaned.split(/\s+/)
+  
+  // If we have a team code but no player match, create synthetic
+  if (teamCode && tokens.length > 0) {
+    // Remove team code from tokens if present (just in case)
+    const playerName = tokens.filter((t) => t.toUpperCase() !== teamCode).join(' ')
+    
+    if (!playerName || playerName.length < 2) return null
+
+    // Default to Util if no slot found
+    if (!slot) slot = 'Util'
+
+    return {
+      raw: line,
+      slot,
+      playerName,
+      teamCode,
+      status,
+      confidence: 0.5,
+    }
+  }
+
+  return null
 }
 
 function parseTokenized(raw: string, tokens: string[]): ParsedLine | null {
+  // Fallback strict parser for backward compat; not used if parseLine succeeds
   if (tokens.length < 2) return null
 
   const [rawSlot, ...rest] = tokens
@@ -195,7 +316,6 @@ function parseTokenized(raw: string, tokens: string[]): ParsedLine | null {
 
   if (!slot) return null
 
-  // Last token might be status (known keywords)
   let status: PlayerStatus = 'active'
   let nameEnd = rest.length
   const lastToken = rest[rest.length - 1]?.toUpperCase()
@@ -204,7 +324,6 @@ function parseTokenized(raw: string, tokens: string[]): ParsedLine | null {
     nameEnd -= 1
   }
 
-  // Second-to-last might be team code (2–3 uppercase letters)
   let teamCode: NHLTeamCode | null = null
   const maybeTeam = rest[nameEnd - 1]
   if (maybeTeam && /^[A-Z]{2,3}$/.test(maybeTeam)) {

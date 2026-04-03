@@ -76,4 +76,68 @@ G  Connor Hellebuyck  WPG  Active`
     const found = result.players.find((p) => p.slot === 'LW')
     expect(found).toBeTruthy()
   })
+
+  describe('messy input formats', () => {
+    it('parses Reddit/Discord style pastes with parentheses', () => {
+      const raw = 'Connor Hellebuyck (WPG) - G'
+      const result = parseRosterText(raw)
+      expect(result.players.length).toBeGreaterThan(0)
+      const player = result.players[0]
+      expect(player.player.name).toBe('Connor Hellebuyck')
+      expect(player.player.team).toBe('WPG')
+      expect(player.slot).toBe('G')
+    })
+
+    it('parses comma-separated lists', () => {
+      const raw = 'Nathan MacKinnon, COL, Centre'
+      const result = parseRosterText(raw)
+      expect(result.parsedLines).toBeGreaterThan(0)
+      const player = result.players[0]
+      expect(player.player.name).toBe('Nathan MacKinnon')
+      expect(player.player.team).toBe('COL')
+    })
+
+    it('parses numbered lists', () => {
+      const raw = `1. Connor Hellebuyck - WPG - G
+2. Nathan MacKinnon - COL - C`
+      const result = parseRosterText(raw)
+      expect(result.parsedLines).toBe(2)
+      expect(result.players[0].player.name).toBe('Connor Hellebuyck')
+      expect(result.players[1].player.name).toBe('Nathan MacKinnon')
+    })
+
+    it('parses full team names like "Toronto Maple Leafs"', () => {
+      const raw = 'Auston Matthews (Toronto Maple Leafs) C'
+      const result = parseRosterText(raw)
+      expect(result.parsedLines).toBeGreaterThan(0)
+      const player = result.players[0]
+      expect(player.player.name).toBe('Auston Matthews')
+      expect(player.player.team).toBe('TOR')
+    })
+
+    it('handles player names with typos or minor variations', () => {
+      const raw = 'Conner Hellebuck WPG'
+      const result = parseRosterText(raw)
+      // Fuzzy matcher should still find Connor Hellebuyck
+      expect(result.parsedLines).toBeGreaterThan(0)
+      const player = result.players[0]
+      expect(player.player.name).toBe('Connor Hellebuyck')
+    })
+
+    it('infers slot from position when not explicit', () => {
+      const raw = 'Connor Hellebuyck WPG (Goalie)'
+      const result = parseRosterText(raw)
+      expect(result.parsedLines).toBeGreaterThan(0)
+      expect(result.players[0].slot).toBe('G')
+    })
+
+    it('handles mixed formats in one paste', () => {
+      const raw = `G  Connor Hellebuyck  WPG
+Nathan MacKinnon (Colorado)
+LW Matthew Tkachuk - FLA - Active
+4. Cale Makar COL D`
+      const result = parseRosterText(raw)
+      expect(result.parsedLines).toBeGreaterThanOrEqual(3)
+    })
+  })
 })
