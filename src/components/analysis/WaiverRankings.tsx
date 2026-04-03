@@ -39,6 +39,9 @@ export function WaiverRankings({ targets }: WaiverRankingsProps) {
         <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
           Ranked by schedule fit score for the analysis window
         </p>
+        <p className="text-[11px] mt-1" style={{ color: 'var(--warning)' }}>
+          Availability caveat: verify each player in your league before making moves.
+        </p>
       </div>
 
       <ul>
@@ -99,6 +102,9 @@ export function WaiverRankings({ targets }: WaiverRankingsProps) {
                     {target.offNightGames > 0 && (
                       <StatPill label="OFF" value={String(target.offNightGames)} color="var(--accent)" />
                     )}
+                    {typeof target.player.publicOwnershipPct === 'number' && (
+                      <StatPill label="OWN" value={`${target.player.publicOwnershipPct}%`} color="var(--text-muted)" />
+                    )}
                     <StatPill label="Score" value={target.windowScore.toFixed(1)} color="var(--success)" />
                   </div>
                   <span className="text-[10px]" style={{ color: risk.color }}>
@@ -119,7 +125,7 @@ export function WaiverRankings({ targets }: WaiverRankingsProps) {
           color: 'var(--text-subtle)',
         }}
       >
-        Score = games × tier weight × off-night bonus. OFF = off-night games. Rankings assume standard availability.
+        Score = games × tier weight × off-night bonus. OFF = off-night games. OWN = public Yahoo roster % (when available), not your league-specific availability.
       </div>
     </div>
   )

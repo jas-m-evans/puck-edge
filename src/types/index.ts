@@ -23,6 +23,8 @@ export interface Player {
   positions: Position[]
   status: PlayerStatus
   tier: PlayerTier
+  /** Optional global ownership percentage (e.g., Yahoo % Ros), not league-specific availability. */
+  publicOwnershipPct?: number
 }
 
 export interface RosteredPlayer {

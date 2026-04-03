@@ -84,6 +84,24 @@ const MOCK_FREE_AGENTS: Player[] = PLAYER_DATABASE.filter((p) =>
   ].includes(p.id),
 )
 
+const MOCK_PUBLIC_OWNERSHIP: Record<string, number> = {
+  'g-ullmark': 77,
+  'g-markstrom': 93,
+  'g-husso': 31,
+  'g-sorokin': 88,
+  'g-gibson': 22,
+  'd-morrissey': 90,
+  'd-burns': 62,
+  'd-werenski': 71,
+  'd-josi': 95,
+  'rw-ehlers': 88,
+  'c-cozens': 41,
+  'c-nelson': 39,
+  'lw-rakell': 28,
+  'lw-fiala': 64,
+  'c-compher': 16,
+}
+
 // ─── Provider implementation ──────────────────────────────────────────────────
 
 export class MockScheduleProvider implements IScheduleProvider {
@@ -99,6 +117,9 @@ export class MockScheduleProvider implements IScheduleProvider {
   }
 
   async getAvailablePlayers(): Promise<Player[]> {
-    return MOCK_FREE_AGENTS
+    return MOCK_FREE_AGENTS.map((p) => ({
+      ...p,
+      publicOwnershipPct: MOCK_PUBLIC_OWNERSHIP[p.id],
+    }))
   }
 }

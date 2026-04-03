@@ -114,6 +114,10 @@ function buildReason(
     parts.push('Day-to-day — monitor')
   }
 
+  if (typeof player.publicOwnershipPct === 'number') {
+    parts.push(`~${player.publicOwnershipPct}% Yahoo rostered`)
+  }
+
   const tierLabels: Record<string, string> = {
     elite: 'elite producer',
     good: 'solid contributor',
