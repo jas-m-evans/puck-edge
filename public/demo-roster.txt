@@ -1,0 +1,17 @@
+G  Connor Hellebuyck  WPG  Active
+G  Andrei Vasilevskiy  TBL  Active
+C  Nathan MacKinnon  COL  Active
+C  Tage Thompson  BUF  Active
+LW  Matthew Tkachuk  FLA  Active
+LW  Kyle Connor  WPG  Active
+RW  Nikita Kucherov  TBL  Active
+RW  William Nylander  TOR  Active
+D  Cale Makar  COL  Active
+D  Victor Hedman  TBL  Active
+D  John Carlson  WSH  Active
+D  Dougie Hamilton  NJD  Active
+Util  Sam Reinhart  FLA  Active
+BN  Jack Hughes  NJD  Active
+BN  Tim Stutzle  OTT  Active
+BN  Alex DeBrincat  DET  Active
+IR  Mitch Marner  TOR  Injured
