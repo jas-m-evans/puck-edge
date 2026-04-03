@@ -139,5 +139,47 @@ LW Matthew Tkachuk - FLA - Active
       const result = parseRosterText(raw)
       expect(result.parsedLines).toBeGreaterThanOrEqual(3)
     })
+
+    it('parses Yahoo table-copy blocks with Player Note artifacts', () => {
+      const raw = `Pos
+Forwards/Defensemen
+C
+J.T. Miller
+J.T. MillerPlayer Note
+NYR - C,W
+W
+Nikolaj Ehlers
+Nikolaj EhlersPlayer Note
+CAR - W
+D
+Dougie Hamilton
+Dougie HamiltonNew Player Note
+NJ - D
+BN
+Nathan MacKinnon
+Nathan MacKinnonPlayer Note
+COL - C
+IR+
+Joel Eriksson Ek
+Joel Eriksson EkPlayer Note
+MIN - C`
+
+      const result = parseRosterText(raw)
+      const names = result.players.map((p) => p.player.name)
+      expect(result.parsedLines).toBeGreaterThanOrEqual(5)
+      expect(names).toContain('J.T. Miller')
+      expect(names).toContain('Nikolaj Ehlers')
+      expect(names).toContain('Dougie Hamilton')
+      expect(names).toContain('Nathan MacKinnon')
+      expect(names).toContain('Joel Eriksson Ek')
+    })
+
+    it('prefers pasted injury status over default metadata', () => {
+      const raw = 'IR+ Joel Eriksson Ek MIN - C'
+      const result = parseRosterText(raw)
+      expect(result.parsedLines).toBe(1)
+      expect(result.players[0].slot).toBe('IR')
+      expect(result.players[0].player.status).toBe('ir')
+    })
   })
 })

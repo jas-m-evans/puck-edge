@@ -73,14 +73,58 @@ function normalizeTeamCode(raw: string): NHLTeamCode | null {
   return null
 }
 
-function normalizeStatus(raw: string): PlayerStatus {
-  const key = raw.toUpperCase().trim()
-  return STATUS_MAP[key] ?? 'active'
-}
-
 function normalizeSlot(raw: string): RosterSlot | null {
   const key = raw.toUpperCase().trim()
   return SLOT_PATTERNS[key] ?? null
+}
+
+function shouldIgnoreLine(line: string): boolean {
+  const compact = line.trim()
+  if (!compact) return true
+
+  // Common table headers and boilerplate from Yahoo exports.
+  if (
+    /^(Pos|Opp|Fan Pts|% Start|% Ros|Pre-Season|G|A|PPG|PPA|SHG|SHA|GWG|SOG|HIT|BLK|Fantasy|Rank|Goaltending|Goaltenders|Details)$/i.test(compact)
+  ) {
+    return true
+  }
+
+  if (
+    /(Forwards\/Defensemen|Starting Lineup Totals|roster for\s+\d{4}-\d{2}-\d{2})/i.test(compact)
+  ) {
+    return true
+  }
+
+  // Rows that are only separators/numbers/placeholders should be ignored.
+  if (/^[\-–—\s\t\.:%]+$/.test(compact)) return true
+  if (/^(\d+|\d+%|\d+:\d+\s*(am|pm)|vs\s+[A-Z]{2,3})$/i.test(compact)) return true
+
+  return false
+}
+
+function looksLikePlayerName(line: string): boolean {
+  const cleaned = line
+    .replace(/New\s*Player\s*Note/gi, '')
+    .replace(/Player\s*Note/gi, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+
+  // "J.T. Miller", "Nathan MacKinnon", etc.
+  return /^[A-Za-z][A-Za-z.'\-\s]{2,}$/.test(cleaned)
+}
+
+function parseTeamPositionLine(line: string): { teamCode: NHLTeamCode | null; slot: RosterSlot | null } {
+  const compact = line.trim().toUpperCase().replace(/\s+/g, ' ')
+  // Common Yahoo shape: "NJD - C,W" or "NYR - W"
+  const match = compact.match(/^([A-Z]{2,4})\s*-\s*([A-Z,\/\+\s]+)$/)
+  if (!match) return { teamCode: null, slot: null }
+
+  const teamCode = normalizeTeamCode(match[1])
+  const rawPos = match[2]
+  const firstPos = rawPos.split(/[\/,\s]+/).find(Boolean) ?? ''
+  const slot = normalizeSlot(firstPos)
+
+  return { teamCode, slot }
 }
 
 /** Levenshtein-based player name match. Returns null if best match distance is too high. */
@@ -94,8 +138,8 @@ function fuzzyMatchPlayer(name: string): Player | null {
   const bestMatch = closest(normalized, names)
   const d = distance(normalized, bestMatch)
 
-  // More lenient threshold for messy input: up to ~40% edit distance
-  const threshold = Math.max(4, Math.floor(normalized.length * 0.4))
+  // More lenient than strict mode, but still guarded against random table text.
+  const threshold = Math.max(4, Math.floor(normalized.length * 0.35))
   if (d > threshold) return null
 
   return PLAYER_DATABASE.find((p) => p.name.toLowerCase().replace(/\s+/g, ' ') === bestMatch) ?? null
@@ -116,19 +160,66 @@ function fuzzyMatchPlayer(name: string): Player | null {
 export function parseRosterText(raw: string): ParseResult {
   const warnings: ParseWarning[] = []
   const players: ParseResult['players'] = []
+  const seen = new Set<string>()
 
   const lines = raw
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.startsWith('#'))
+    .filter((l) => l.length > 0 && !l.startsWith('#') && !shouldIgnoreLine(l))
 
   if (lines.length === 0) {
     return { players: [], warnings: [{ line: '(empty)', issue: 'No roster text provided.' }], rawLines: 0, parsedLines: 0 }
   }
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
     const result = parseLine(line)
     if (!result) {
+      // Yahoo table fallback: name on one line, team/position on a nearby line.
+      if (looksLikePlayerName(line)) {
+        const nextA = lines[i + 1] ?? ''
+        const nextB = lines[i + 2] ?? ''
+        const meta = parseTeamPositionLine(nextA).teamCode ? parseTeamPositionLine(nextA) : parseTeamPositionLine(nextB)
+
+        if (meta.teamCode) {
+          const cleanedName = line
+            .replace(/New\s*Player\s*Note/gi, '')
+            .replace(/Player\s*Note/gi, '')
+            .replace(/([a-z])([A-Z])/g, '$1 $2')
+            .trim()
+
+          const fuzzy = fuzzyMatchPlayer(cleanedName)
+          if (fuzzy) {
+            const resolvedSlot = meta.slot ?? inferSlotFromPlayer(fuzzy)
+            const dedupeKey = `${fuzzy.id}:${resolvedSlot}`
+            if (!seen.has(dedupeKey)) {
+              seen.add(dedupeKey)
+              players.push({
+                player: { ...fuzzy, team: meta.teamCode ?? fuzzy.team },
+                slot: resolvedSlot,
+              })
+            }
+            continue
+          }
+
+          const syntheticSlot = meta.slot ?? 'Util'
+          const synthetic: Player = {
+            id: `unknown-${cleanedName.toLowerCase().replace(/\s+/g, '-')}`,
+            name: cleanedName,
+            team: meta.teamCode,
+            positions: slotToPositions(syntheticSlot),
+            status: 'active',
+            tier: 'average',
+          }
+          const dedupeKey = `${synthetic.id}:${syntheticSlot}`
+          if (!seen.has(dedupeKey)) {
+            seen.add(dedupeKey)
+            players.push({ player: synthetic, slot: syntheticSlot })
+          }
+          continue
+        }
+      }
+
       warnings.push({ line, issue: 'Could not parse line format — skipped.' })
       continue
     }
@@ -148,7 +239,20 @@ export function parseRosterText(raw: string): ParseResult {
     const fuzzyMatch = exactMatch ?? fuzzyMatchPlayer(playerName)
 
     if (fuzzyMatch) {
-      players.push({ player: fuzzyMatch, slot })
+      const resolvedTeam = teamCode ?? fuzzyMatch.team
+      const resolvedStatus = status !== 'active' ? status : fuzzyMatch.status
+      const resolvedSlot = slot ?? inferSlotFromPlayer(fuzzyMatch)
+      const resolvedPlayer: Player = {
+        ...fuzzyMatch,
+        team: resolvedTeam,
+        status: resolvedStatus,
+      }
+
+      const dedupeKey = `${resolvedPlayer.id}:${resolvedSlot}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+
+      players.push({ player: resolvedPlayer, slot: resolvedSlot })
       if (confidence < 1.0 && fuzzyMatch.name.toLowerCase() !== playerName.toLowerCase()) {
         warnings.push({ line, issue: `Matched "${playerName}" → "${fuzzyMatch.name}" (${fuzzyMatch.team})` })
       }
@@ -169,6 +273,10 @@ export function parseRosterText(raw: string): ParseResult {
       status,
       tier: 'average',
     }
+    const dedupeKey = `${syntheticPlayer.id}:${slot}`
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+
     players.push({ player: syntheticPlayer, slot })
     warnings.push({ line, issue: `"${playerName}" not in database — using pasted data. Schedule may be unavailable.` })
   }
@@ -194,9 +302,14 @@ function parseLine(line: string): ParsedLine | null {
   // Strip leading numbers, bullets, dashes, etc.
   let cleaned = line.replace(/^[\d\.\-\*\+\s]+/, '').trim()
 
-  // Remove common annotations in parentheses (for now keep them to try to extract info)
-  const inParens = cleaned.match(/\(([^)]+)\)/g) || []
-  
+  // Normalize common Yahoo note artifacts: "NamePlayer Note", "New Player Note", etc.
+  cleaned = cleaned
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/New\s*Player\s*Note/gi, ' ')
+    .replace(/Player\s*Note/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
   let teamCode: NHLTeamCode | null = null
   let status: PlayerStatus = 'active'
   let slot: RosterSlot | null = null
@@ -235,6 +348,16 @@ function parseLine(line: string): ParsedLine | null {
     }
   }
 
+  if (!teamCode) {
+    for (const [code, name] of Object.entries(TEAM_NAMES)) {
+      if (new RegExp(name, 'i').test(cleaned)) {
+        teamCode = code as NHLTeamCode
+        cleaned = cleaned.replace(new RegExp(name, 'gi'), '').trim()
+        break
+      }
+    }
+  }
+
   // Extract slot/position from the line
   const slotTokens = cleaned.match(/\b(C|LW|RW|D|G|Util|BN|IR|NA|Centre|Center|Wing|Defense|Defenseman|Goalie|Goaltender|Bench|Injured|Reserve)\b/gi) || []
   for (const token of slotTokens) {
@@ -244,6 +367,11 @@ function parseLine(line: string): ParsedLine | null {
       cleaned = cleaned.replace(new RegExp(`\\b${token}\\b`, 'gi'), '').trim()
       break
     }
+  }
+
+  // If line indicates IR/LTIR status, force IR slot.
+  if (status === 'ir' || status === 'ir-ltir') {
+    slot = 'IR'
   }
 
   // Remove parentheticals and extra punctuation
@@ -260,13 +388,7 @@ function parseLine(line: string): ParsedLine | null {
     if (!teamCode) teamCode = fuzzyMatch.team
     
     // Infer slot from the player's position if we didn't extract one
-    if (!slot) {
-      if (fuzzyMatch.positions.includes('G')) slot = 'G'
-      else if (fuzzyMatch.positions.includes('D')) slot = 'D'
-      else if (fuzzyMatch.positions.includes('C')) slot = 'C'
-      else if (fuzzyMatch.positions.includes('LW')) slot = 'LW'
-      else if (fuzzyMatch.positions.includes('RW')) slot = 'RW'
-    }
+    if (!slot) slot = inferSlotFromPlayer(fuzzyMatch)
 
     // Default to Util if still no slot
     if (!slot) slot = 'Util'
@@ -361,4 +483,13 @@ function slotToPositions(slot: RosterSlot): Position[] {
     NA: [],
   }
   return map[slot] ?? []
+}
+
+function inferSlotFromPlayer(player: Player): RosterSlot {
+  if (player.positions.includes('G')) return 'G'
+  if (player.positions.includes('D')) return 'D'
+  if (player.positions.includes('C')) return 'C'
+  if (player.positions.includes('LW')) return 'LW'
+  if (player.positions.includes('RW')) return 'RW'
+  return 'Util'
 }
