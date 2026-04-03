@@ -4,7 +4,7 @@ export function Footer() {
   return (
     <footer
       style={{
-        background: 'var(--bg-card)',
+        background: 'linear-gradient(180deg, rgba(15,33,51,0.92), rgba(8,20,33,0.96))',
         borderTop: '1px solid var(--border)',
         color: 'var(--text-muted)',
       }}
@@ -18,6 +18,12 @@ export function Footer() {
             </span>
             <span className="text-sm" style={{ color: 'var(--text-muted)' }}>
               — Fantasy Hockey Lineup Intelligence
+            </span>
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded font-semibold"
+              style={{ color: 'var(--accent)', background: 'rgba(105,184,255,0.12)', border: '1px solid rgba(105,184,255,0.3)' }}
+            >
+              UNOFFICIAL
             </span>
           </div>
 
@@ -53,11 +59,12 @@ export function Footer() {
           style={{ borderTop: '1px solid var(--border-subtle)', color: 'var(--text-subtle)' }}
         >
           <p>
-            Puck Edge is an independent tool and is not affiliated with or endorsed by the NHL,
-            Yahoo Sports, ESPN, or any other fantasy sports platform. Player names, team names,
-            and schedule data are used for informational purposes only. All fantasy advice is
-            provided as-is with no guarantees of accuracy.
+            Puck Edge is an independent fan project and is not affiliated with or endorsed by the NHL,
+            Yahoo Sports, ESPN, or any other fantasy sports platform. NHL team names, player names,
+            and references are used for commentary and informational purposes only. Any trademarks,
+            logos, and team marks remain the property of their respective owners.
           </p>
+          <p className="mt-2">Waiver recommendations are heuristic and do not guarantee player availability in your specific league.</p>
           <p className="mt-2">© {new Date().getFullYear()} Puck Edge. All rights reserved.</p>
         </div>
       </div>

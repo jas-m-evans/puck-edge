@@ -82,6 +82,9 @@ export function WaiverRankings({ targets }: WaiverRankingsProps) {
                       <span className="text-xs" style={{ color: 'var(--text-subtle)' }}>
                         {target.player.positions.join('/')}
                       </span>
+                      {typeof target.player.publicOwnershipPct === 'number' && (
+                        <AvailabilityChip ownershipPct={target.player.publicOwnershipPct} />
+                      )}
                     </div>
                     <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
                       {target.reason}
@@ -152,5 +155,31 @@ function StatPill({
         {value}
       </span>
     </div>
+  )
+}
+
+function AvailabilityChip({ ownershipPct }: { ownershipPct: number }) {
+  let label = 'Check league availability'
+  let color = 'var(--warning)'
+  let bg = 'rgba(210,153,34,0.12)'
+
+  if (ownershipPct >= 80) {
+    label = 'Likely unavailable'
+    color = 'var(--danger)'
+    bg = 'rgba(248,81,73,0.12)'
+  } else if (ownershipPct <= 30) {
+    label = 'Likely available'
+    color = 'var(--success)'
+    bg = 'rgba(63,185,80,0.12)'
+  }
+
+  return (
+    <span
+      className="text-[10px] px-1.5 py-0.5 rounded font-semibold"
+      style={{ color, background: bg, border: `1px solid ${color}33` }}
+      title="Based on public roster % only; your league may differ."
+    >
+      {label}
+    </span>
   )
 }
